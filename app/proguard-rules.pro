@@ -1,0 +1,2 @@
+-keep class ai.openclaw.standalone.** { *; }
+-keepattributes *Annotation*
