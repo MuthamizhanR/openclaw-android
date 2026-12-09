@@ -2,7 +2,6 @@ package ai.openclaw.standalone.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,10 +36,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import ai.openclaw.standalone.OpenClawApp
 import ai.openclaw.standalone.gateway.GatewayState
 
@@ -157,16 +158,35 @@ fun OpenClawShell(
                 }
             }
 
+            // Keep ControlUiScreen permanently mounted so switching tabs NEVER destroys or reloads the live WebView/WebSocket session.
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                when (activeTab) {
-                    OpenClawTab.ControlUi -> ControlUiScreen(
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (activeTab == OpenClawTab.ControlUi) 1f else 0f)
+                        .alpha(if (activeTab == OpenClawTab.ControlUi) 1f else 0f),
+                ) {
+                    ControlUiScreen(
                         onOpenGatewayLogs = { activeTab = OpenClawTab.Gateway },
                     )
-                    OpenClawTab.Browser -> BrowserTabsScreen()
-                    OpenClawTab.Terminal -> TerminalScreen()
-                    OpenClawTab.Gateway -> GatewayControlScreen(
-                        onRequestPermissions = onRequestPermissions,
-                    )
+                }
+
+                if (activeTab != OpenClawTab.ControlUi) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(2f),
+                    ) {
+                        when (activeTab) {
+                            OpenClawTab.Browser -> BrowserTabsScreen()
+                            OpenClawTab.Terminal -> TerminalScreen()
+                            OpenClawTab.Gateway -> GatewayControlScreen(
+                                onRequestPermissions = onRequestPermissions,
+                            )
+                            OpenClawTab.ControlUi -> Unit
+                        }
+                    }
                 }
             }
         }

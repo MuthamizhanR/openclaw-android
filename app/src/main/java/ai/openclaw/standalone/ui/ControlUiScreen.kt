@@ -1,16 +1,21 @@
 package ai.openclaw.standalone.ui
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,12 +23,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
@@ -31,13 +36,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,11 +75,30 @@ fun ControlUiScreen(
     val activeProfile = profiles.firstOrNull { it.id == activeId } ?: profiles.first()
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var currentUrl by remember { mutableStateOf(activeProfile.authenticatedControlUiUrl) }
+    var lastLoadedGatewayUrl by remember { mutableStateOf<String?>(null) }
+    var loadProgress by remember { mutableIntStateOf(0) }
     var snapshotNotice by remember { mutableStateOf<String?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        pendingFileCallback?.onReceiveValue(uris.toTypedArray())
+        pendingFileCallback = null
+    }
 
     val canShowWebUi = !activeProfile.isLocal || gatewayState is GatewayState.Running
+
+    LaunchedEffect(canShowWebUi, activeProfile.authenticatedControlUiUrl, webViewRef) {
+        val wv = webViewRef
+        val target = activeProfile.authenticatedControlUiUrl
+        if (canShowWebUi && wv != null && lastLoadedGatewayUrl != target) {
+            loadError = null
+            lastLoadedGatewayUrl = target
+            wv.loadUrl(target)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Slim Control UI toolbar
@@ -110,6 +137,7 @@ fun ControlUiScreen(
                 IconButton(
                     onClick = {
                         loadError = null
+                        lastLoadedGatewayUrl = activeProfile.authenticatedControlUiUrl
                         webViewRef?.loadUrl(activeProfile.authenticatedControlUiUrl)
                     },
                     modifier = Modifier.size(36.dp),
@@ -126,6 +154,17 @@ fun ControlUiScreen(
                         .weight(1f)
                         .padding(horizontal = 6.dp),
                 )
+                IconButton(
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(activeProfile.authenticatedControlUiUrl))
+                            context.startActivity(intent)
+                        }
+                    },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in Browser")
+                }
                 IconButton(
                     onClick = {
                         val wv = webViewRef ?: return@IconButton
@@ -147,6 +186,13 @@ fun ControlUiScreen(
                     Icon(Icons.Default.CameraAlt, contentDescription = "PNG Snapshot")
                 }
             }
+        }
+
+        if (canShowWebUi && loadProgress in 1..99) {
+            LinearProgressIndicator(
+                progress = { loadProgress / 100f },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         if (!canShowWebUi) {
@@ -228,6 +274,7 @@ fun ControlUiScreen(
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
+                        WebView.setWebContentsDebuggingEnabled(true)
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
@@ -238,19 +285,52 @@ fun ControlUiScreen(
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                             settings.useWideViewPort = true
                             settings.loadWithOverviewMode = true
+                            settings.setSupportMultipleWindows(false)
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
                             addJavascriptInterface(app.nodeBridge, "OpenClawAndroid")
 
                             webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    loadProgress = newProgress
+                                }
+
                                 override fun onPermissionRequest(request: PermissionRequest?) {
                                     request?.grant(request.resources)
                                 }
+
+                                override fun onShowFileChooser(
+                                    webView: WebView?,
+                                    filePathCallback: ValueCallback<Array<Uri>>?,
+                                    fileChooserParams: FileChooserParams?,
+                                ): Boolean {
+                                    pendingFileCallback?.onReceiveValue(null)
+                                    pendingFileCallback = filePathCallback
+                                    val mimeTypes = fileChooserParams?.acceptTypes
+                                        ?.filter { it.isNotBlank() }
+                                        ?.toTypedArray()
+                                        ?.takeIf { it.isNotEmpty() }
+                                        ?: arrayOf("*/*")
+                                    filePickerLauncher.launch(mimeTypes)
+                                    return true
+                                }
                             }
                             webViewClient = object : WebViewClient() {
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    if (!url.isNullOrBlank()) currentUrl = url
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean {
+                                    val uri = request?.url ?: return false
+                                    val host = uri.host.orEmpty()
+                                    val isGatewayHost = host == "127.0.0.1" || host == "localhost" || host == activeProfile.host
+                                    if (!isGatewayHost && (uri.scheme == "http" || uri.scheme == "https")) {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                        }
+                                        return true
+                                    }
+                                    return false
                                 }
 
                                 override fun onReceivedError(
@@ -263,7 +343,9 @@ fun ControlUiScreen(
                                     }
                                 }
                             }
-                            loadUrl(activeProfile.authenticatedControlUiUrl)
+                            val target = activeProfile.authenticatedControlUiUrl
+                            lastLoadedGatewayUrl = target
+                            loadUrl(target)
                             webViewRef = this
                         }
                     },

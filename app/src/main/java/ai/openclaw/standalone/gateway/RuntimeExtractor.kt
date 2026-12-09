@@ -34,7 +34,7 @@ class RuntimeExtractor(private val context: Context) {
 
     fun isRuntimeReady(): Boolean {
         return versionMarker.isFile &&
-            versionMarker.readText().trim() == BuildConfig.VERSION_NAME &&
+            versionMarker.readText().trim().startsWith(RUNTIME_VERSION) &&
             openClawEntry.isFile &&
             cacertFile.isFile
     }
@@ -123,5 +123,9 @@ class RuntimeExtractor(private val context: Context) {
     suspend fun clearRuntime() = withContext(Dispatchers.IO) {
         runtimeDir.deleteRecursively()
         _state.value = ExtractState.Idle
+    }
+
+    companion object {
+        private const val RUNTIME_VERSION = "2026.12.6"
     }
 }
