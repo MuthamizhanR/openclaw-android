@@ -158,6 +158,7 @@ class LocalGatewayManager(
 
         val cfg = store.localConfig.value
         ensureOpenClawConfig(cfg.bindMode)
+        clearStaleLocks()
         _state.value = GatewayState.Starting
         appendLog("[android] Booting OpenClaw Gateway on ${cfg.bindMode}:${cfg.port} (Node ARM64)...")
 
@@ -360,6 +361,24 @@ class LocalGatewayManager(
                 }
             """.trimIndent()
             runCatching { configFile.writeText(defaultConfig) }
+        }
+    }
+
+    private fun clearStaleLocks() {
+        runCatching {
+            // Android process restarts/updates leave stale PID lockfiles that OpenClaw refuses to break
+            // when /proc inspection is restricted by SELinux.
+            File(homeDir, ".openclaw/tmp").deleteRecursively()
+            tmpDir.listFiles()?.forEach { f ->
+                if (f.name.startsWith("openclaw") || f.name.endsWith(".lock")) {
+                    f.deleteRecursively()
+                }
+            }
+            File(homeDir, ".openclaw/state").listFiles()?.forEach { f ->
+                if (f.name.endsWith(".lock")) {
+                    f.delete()
+                }
+            }
         }
     }
 
