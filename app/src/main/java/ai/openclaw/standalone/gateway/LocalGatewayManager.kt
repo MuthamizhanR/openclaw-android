@@ -61,15 +61,65 @@ class LocalGatewayManager(
     val tmpDir: File
         get() = File(context.cacheDir, "tmp").apply { mkdirs() }
 
+    val preloadFile: File
+        get() = File(context.filesDir, "etc/android-preload.cjs")
+
+    private fun ensureAndroidPreload(): File {
+        val file = preloadFile
+        file.parentFile?.mkdirs()
+        // Provide deterministic Linux boot_id and pid-ns inode when Android SELinux blocks /proc reads.
+        val script = """
+            const fs = require("node:fs");
+            const os = require("node:os");
+            const BOOT_ID = "8d958ad7-e763-46b6-82ae-531e6fe9bb99";
+            const origReadFileSync = fs.readFileSync;
+            fs.readFileSync = function (p, ...args) {
+              if (typeof p === "string" && p === "/proc/sys/kernel/random/boot_id") {
+                try {
+                  return origReadFileSync.call(this, p, ...args);
+                } catch {
+                  const wantStr = typeof args[0] === "string" || (args[0] && typeof args[0] === "object" && args[0].encoding);
+                  return wantStr ? BOOT_ID + "\n" : Buffer.from(BOOT_ID + "\n");
+                }
+              }
+              return origReadFileSync.call(this, p, ...args);
+            };
+            const origReadlinkSync = fs.readlinkSync;
+            fs.readlinkSync = function (p, ...args) {
+              if (typeof p === "string" && p === "/proc/self/ns/pid") {
+                try {
+                  return origReadlinkSync.call(this, p, ...args);
+                } catch {
+                  return "pid:[4026531836]";
+                }
+              }
+              return origReadlinkSync.call(this, p, ...args);
+            };
+            const origHostname = os.hostname;
+            os.hostname = function () {
+              try {
+                const h = origHostname.call(this);
+                return h && h !== "localhost" ? h : "openclaw-android";
+              } catch {
+                return "openclaw-android";
+              }
+            };
+        """.trimIndent()
+        runCatching { file.writeText(script) }
+        return file
+    }
+
     fun buildEnvironment(): Map<String, String> {
         val nativeDir = context.applicationInfo.nativeLibraryDir
         val binDir = File(context.filesDir, "bin").apply { mkdirs() }
+        val preload = ensureAndroidPreload()
         val cfg = store.localConfig.value
         return mapOf(
             "LD_LIBRARY_PATH" to nativeDir,
             "OPENSSL_CONF" to "/dev/null",
             "SSL_CERT_FILE" to extractor.cacertFile.absolutePath,
             "NODE_EXTRA_CA_CERTS" to extractor.cacertFile.absolutePath,
+            "NODE_OPTIONS" to "--require ${preload.absolutePath}",
             "HOME" to homeDir.absolutePath,
             "TMPDIR" to tmpDir.absolutePath,
             "TEMP" to tmpDir.absolutePath,
