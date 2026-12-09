@@ -56,7 +56,7 @@ class RuntimeExtractor(private val context: Context) {
             val canonicalRoot = runtimeDir.canonicalPath + File.separator
             var count = 0
 
-            context.assets.open("openclaw-runtime.tar.gz").use { raw ->
+            context.assets.open("openclaw-runtime.tgz").use { raw ->
                 BufferedInputStream(raw, 65536).use { buffered ->
                     GzipCompressorInputStream(buffered).use { gz ->
                         TarArchiveInputStream(gz).use { tar ->

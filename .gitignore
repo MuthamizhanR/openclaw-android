@@ -3,7 +3,7 @@ build/
 app/build/
 local.properties
 app/src/main/jniLibs/
-app/src/main/assets/openclaw-runtime.tar.gz
+app/src/main/assets/openclaw-runtime.tgz
 app/src/main/assets/cacert.pem
 *.iml
 .idea/

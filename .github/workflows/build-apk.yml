@@ -65,7 +65,7 @@ jobs:
             -o -name "*-freebsd-*" -o -name "*-android-x64*" -o -name "*-android-arm" \
           \) -exec rm -rf {} + 2>/dev/null || true
 
-          tar -czf app/src/main/assets/openclaw-runtime.tar.gz -C /tmp/openclaw-stage node_modules
+          tar -czf app/src/main/assets/openclaw-runtime.tgz -C /tmp/openclaw-stage node_modules
           curl -fsSL https://curl.se/ca/cacert.pem -o app/src/main/assets/cacert.pem
           ls -lh app/src/main/assets
 
