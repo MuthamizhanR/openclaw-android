@@ -13,8 +13,8 @@ android {
         applicationId = "ai.openclaw.standalone"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2026120603
-        versionName = "2026.12.6-android.3"
+        versionCode = 2026120604
+        versionName = "2026.12.6-android.4"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

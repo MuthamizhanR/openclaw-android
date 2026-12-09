@@ -157,6 +157,7 @@ class LocalGatewayManager(
         }
 
         val cfg = store.localConfig.value
+        ensureOpenClawConfig(cfg.bindMode)
         _state.value = GatewayState.Starting
         appendLog("[android] Booting OpenClaw Gateway on ${cfg.bindMode}:${cfg.port} (Node ARM64)...")
 
@@ -206,7 +207,25 @@ class LocalGatewayManager(
                 process = null
                 appendLog("[android] Gateway process exited (code=$exitCode)")
                 if (_state.value !is GatewayState.Stopped) {
-                    _state.value = GatewayState.Error("Gateway exited unexpectedly (code=$exitCode)")
+                    val lastErr = synchronized(logLock) {
+                        logBuffer.lastOrNull { line ->
+                            !line.startsWith("[android]") &&
+                                (line.contains("error", ignoreCase = true) ||
+                                    line.contains("failed", ignoreCase = true) ||
+                                    line.contains("refusing", ignoreCase = true) ||
+                                    line.contains("cannot", ignoreCase = true) ||
+                                    line.contains("bind", ignoreCase = true))
+                        } ?: logBuffer.lastOrNull { !it.startsWith("[android]") && it.isNotBlank() }
+                    }
+                    if (cfg.bindMode != "loopback") {
+                        appendLog("[android] Non-loopback bind failed; falling back to loopback (127.0.0.1)...")
+                        store.updateLocalConfig { it.copy(bindMode = "loopback") }
+                        delay(500)
+                        startInternal()
+                    } else {
+                        val detail = if (!lastErr.isNullOrBlank()) "code=$exitCode: $lastErr" else "code=$exitCode"
+                        _state.value = GatewayState.Error("Gateway exited ($detail)")
+                    }
                 }
             }
         }
@@ -325,7 +344,27 @@ class LocalGatewayManager(
         return result
     }
 
+    private fun ensureOpenClawConfig(bindMode: String) {
+        val stateDir = File(homeDir, ".openclaw").apply { mkdirs() }
+        val configFile = File(stateDir, "openclaw.json")
+        if (!configFile.exists() || configFile.length() == 0L) {
+            val defaultConfig = """
+                {
+                  "gateway": {
+                    "mode": "local",
+                    "bind": "$bindMode",
+                    "controlUi": {
+                      "dangerouslyAllowHostHeaderOriginFallback": true
+                    }
+                  }
+                }
+            """.trimIndent()
+            runCatching { configFile.writeText(defaultConfig) }
+        }
+    }
+
     private fun appendLog(line: String) {
+        android.util.Log.i("OpenClawGateway", line)
         synchronized(logLock) {
             if (logBuffer.size >= MAX_LOG_LINES) {
                 logBuffer.removeFirst()
